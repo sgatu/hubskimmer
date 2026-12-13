@@ -1,0 +1,87 @@
+# Copy this file to settings.conf and fill in the connection values.
+# settings.conf is not for source control: it holds a real connection key.
+
+# Same three values as the workspace event consumer.
+
+EVENT_HUB_CONNECTION_STRING=Endpoint=sb://YOUR-NAMESPACE.servicebus.windows.net/;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=YOUR-SHARED-ACCESS-KEY
+EVENT_HUB_NAME=YOUR-EVENT-HUB-NAME
+EVENT_HUB_CONSUMER_GROUP_NAME=YOUR-CONSUMER-GROUP
+
+
+# jsonl path, or - for stdout. The file is replaced on each run.
+Output=events.jsonl
+
+# Comma-separated partition ids. Empty reads every partition.
+Partitions=
+
+# Seconds of silence that end a partition read once the reader has caught up.
+ReadWaitSeconds=5
+
+# Partitions of one window read at the same time. The rest wait for a free slot, in partition order.
+# Empty uses the built-in default (5, in Jumps.cs). A [jump] section can set its own.
+# Lower it if the service is slow to send events or throttles the connection.
+MaxConcurrentPartitions=
+
+
+# ---- Filters ----------------------------------------------------------------
+
+# Keep an event only when its body contains one of these values (plain text, not a field match).
+# A gzip-compressed body (content type "application/json; gzip") is unpacked first, so the search sees
+# the readable text. The output line then holds that text, with "bodyCompression":"gzip".
+# Each value matches as written, upper case and lower case. Comma-separated, and the key can repeat.
+# Empty keeps every event.
+BodyContainsAny=a1ed7b76-ef92-408c-b4b3-5310f602d127
+
+
+# ---- Run caps (all windows) -------------------------------------------------
+
+# Stop the whole run after this many written lines. Empty means no cap.
+StopAfterExported=
+
+# Default seek span: read until the landed event time plus this. Exclusive end.
+# Use 60m, 1h30m, 90s or 01:00:00. Empty means no cap. A window can set its own.
+MaxTimeAfterSeek=
+
+
+# ---- Jumps (date windows) ---------------------------------------------------
+# A window is one [jump NAME] section. NAME labels its log lines, its output
+# lines ("jump" field) and its temp files. Names must be unique.
+#
+# Put every global key above the first [jump] section. Once a section starts,
+# each key below it belongs to that window, and a global key there is an error.
+#
+# Keys inside a section belong to that window only:
+#   From              required. ISO 8601, inclusive. The search lands on the first event at or after it.
+#   Until             optional absolute end, exclusive. The earlier of Until and the seek span wins.
+#   MaxTimeAfterSeek  optional. Replaces the default above for this window.
+#   MaxConcurrentPartitions optional. Replaces the global value for this window.
+#   MaxKept           optional. Stop the window after this many events pass the filters, across all its partitions.
+#   StopAfterExported optional. Stop the window after this many written lines.
+#   Partitions        optional, comma-separated. Empty uses the Partitions setting above.
+#
+# How several windows run:
+#   - Windows run one after another, in the order listed here.
+#   - Inside a window, its partitions are searched and read in parallel (MaxConcurrentPartitions).
+#     Each partition writes its own file, <NAME>.p<id>.jsonl, into a subfolder next to the output
+#     (events.jsonl -> events.parts\). When the window ends, those files are joined into the output and
+#     deleted. The subfolder is deleted when the run ends. If a merge fails, its files are kept there.
+#     A run that was killed can leave files behind. The next run clears them.
+#   - The first window that writes replaces the output file. Later windows append to it, so the output is
+#     window 1's lines, then window 2's, and so on.
+#   - StopAfterExported (above) counts across the whole run. Once it is reached, the remaining windows are skipped.
+#   - Windows do not know about each other. Overlapping windows can write the same event twice. Nothing removes duplicates.
+#
+# Run "HubSkimmer --plan" to see the windows and their caps without connecting.
+
+[jump search-missing-events]
+From=2026-12-03T13:00:00Z
+MaxTimeAfterSeek=60m
+MaxKept=1100
+#Partitions=21,22,23,24,25,26,27,28,29,30,31
+
+# Another window, for example:
+#[jump one-partition-sample]
+#From=2026-06-01T12:00:00Z
+#MaxTimeAfterSeek=5m
+#Partitions=0
+#MaxKept=50

@@ -1,0 +1,91 @@
+name: build
+
+# Runs when a release is published. Create the release yourself (it creates the tag).
+# Builds HubSkimmer for Windows (win-x64) and Linux (linux-x64) on their own runners,
+# then attaches both archives to that release.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.rid }})
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+          - os: ubuntu-latest
+            rid: linux-x64
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      PACKAGE: HubSkimmer-${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # Build the project file, not the .sln. A solution cannot be built for one runtime identifier.
+      - name: Restore
+        run: dotnet restore HubSkimmer.csproj -r ${{ matrix.rid }}
+
+      - name: Build
+        run: dotnet build HubSkimmer.csproj -c Release -r ${{ matrix.rid }} --no-restore --self-contained false
+
+      - name: Publish
+        run: dotnet publish HubSkimmer.csproj -c Release -r ${{ matrix.rid }} --no-build --self-contained false -o "publish/$PACKAGE"
+
+      # --plan prints the windows and filters and exits without opening a connection.
+      - name: Smoke test
+        run: dotnet "publish/$PACKAGE/HubSkimmer.dll" --plan --settings settings.conf.example
+
+      - name: Add the example settings and README
+        run: cp settings.conf.example README.md "publish/$PACKAGE/"
+
+      - name: Archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path "publish/$env:PACKAGE" -DestinationPath "$env:PACKAGE.zip"
+
+      # tar keeps the executable bit on the Linux apphost. An artifact upload alone would drop it.
+      - name: Archive (Linux)
+        if: runner.os == 'Linux'
+        run: tar -czf "$PACKAGE.tar.gz" -C publish "$PACKAGE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+          path: |
+            ${{ env.PACKAGE }}.zip
+            ${{ env.PACKAGE }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Attach the archives to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber

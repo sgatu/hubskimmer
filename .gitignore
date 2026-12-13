@@ -1,0 +1,4 @@
+settings.conf
+bin/
+obj/
+.idea/
